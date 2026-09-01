@@ -136,16 +136,23 @@ local function EquipTool(name)
     end)
 end
 
-local function ScanWeapons()
-    WeaponList = {}
+local function RefreshWeapon()
     pcall(function()
-        local bag = LP:FindFirstChild("Backpack")
-        local c = Char()
-        local function addFrom(folder)
-            if not folder then
+        local name = SelectWeapon
+        if type(name) == "string" and #name > 0 then
+            local bag = LP:FindFirstChild("Backpack")
+            local c = Char()
+            local has = (c and c:FindFirstChild(name))
+                or (bag and bag:FindFirstChild(name))
+            if has then
                 return
             end
-            for _, t in ipairs(folder:GetChildren()) do
+        end
+        ScanWeapons()
+    end)
+end           
+
+for _, t in ipairs(folder:GetChildren()) do
                 if t:IsA("Tool") then
                     local found = false
                     for _, n in ipairs(WeaponList) do
