@@ -1,0 +1,1134 @@
+--[[
+    Dekuzhub | BF
+    UI ในเกม · H9 · Hitbox 3000
+    Raid 1→5 ครั้งเดียวต่อเกาะ · ค้างเกาะ · เลือกอาวุธ
+    ปุ่ม D = เปิด/ปิด
+]]
+
+repeat task.wait() until game:IsLoaded()
+
+local Players = game:GetService("Players")
+local RS = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local VU = game:GetService("VirtualUser")
+local LP = Players.LocalPlayer
+repeat task.wait() until LP
+
+local VIM
+pcall(function()
+    VIM = game:GetService("VirtualInputManager")
+end)
+
+local FLOAT_HEIGHT = 9
+local HITBOX = 3000
+local FAST_DELAY = 0.03
+local DETECT_RANGE = 100000
+local TWEEN_SPEED = 160
+local RAID_TWEEN_SPEED = 95
+local FLOAT_TWEEN_TIME = 0.18
+local RAID_ISLAND_RANGE = 3500
+local RAID_NO_MOB_WAIT = 1.2
+local ARRIVE_DIST = 55
+
+_G.AutoLevel = false
+_G.AutoNear = false
+_G.AutoRaid = false
+_G.AutoHaki = true
+_G.AutoEquip = true
+
+local SelectWeapon = "Combat"
+local WeaponList = { "Combat" }
+local WeaponIndex = 1
+local Ms, NameQuest, QuestLv, NameMon = "", "", 1, ""
+local CFrameQ = CFrame.new()
+local Pos = CFrame.new(0, FLOAT_HEIGHT, 0)
+local AC = nil
+local floatTween = nil
+local moveTween = nil
+local raidIslandIndex = 1
+local raidNoMobTimer = 0
+local raidArrived = false
+
+local RaidIslands = {
+    CFrame.new(79263.203125, 21.930282592773438, -25421.021484375),
+    CFrame.new(79420.2578125, 4.920953750610352, -24189.666015625),
+    CFrame.new(79504.4296875, 8.247620582580566, -22954.46875),
+    CFrame.new(79498.6875, 25.516376495361328, -21609.3671875),
+    CFrame.new(79605.9375, 11.768150329589844, -19639.177734375),
+}
+
+local function Char()
+    return LP.Character
+end
+
+local function Hum()
+    local c = Char()
+    return c and c:FindFirstChildOfClass("Humanoid")
+end
+
+local function HRP()
+    local c = Char()
+    return c and c:FindFirstChild("HumanoidRootPart")
+end
+
+local function GetLevel()
+    local n = 0
+    pcall(function()
+        n = LP.Data.Level.Value
+    end)
+    if n == 0 then
+        pcall(function()
+            n = LP.PlayerStats.lvl.Value
+        end)
+    end
+    return n or 0
+end
+
+local function CancelTween(tw)
+    pcall(function()
+        if tw then
+            tw:Cancel()
+        end
+    end)
+end
+
+local function ZeroVel()
+    pcall(function()
+        local h = HRP()
+        if h then
+            h.AssemblyLinearVelocity = Vector3.zero
+            h.AssemblyAngularVelocity = Vector3.zero
+        end
+    end)
+end
+
+local function AutoHaki()
+    if not _G.AutoHaki then
+        return
+    end
+    pcall(function()
+        local c = Char()
+        if c and not c:FindFirstChild("HasBuso") then
+            RS.Remotes.CommF_:InvokeServer("Buso")
+        end
+    end)
+end
+
+local function EquipTool(name)
+    if type(name) \~= "string" or #name == 0 then
+        return
+    end
+    pcall(function()
+        local c = Char()
+        local h = Hum()
+        if not c or not h then
+            return
+        end
+        local held = c:FindFirstChildOfClass("Tool")
+        if held and held.Name == name then
+            return
+        end
+        h:UnequipTools()
+        local bag = LP:FindFirstChild("Backpack")
+        local t = (bag and bag:FindFirstChild(name)) or c:FindFirstChild(name)
+        if t and t:IsA("Tool") then
+            h:EquipTool(t)
+        end
+    end)
+end
+
+local function ScanWeapons()
+    WeaponList = {}
+    pcall(function()
+        local bag = LP:FindFirstChild("Backpack")
+        local c = Char()
+        local function addFrom(folder)
+            if not folder then
+                return
+            end
+            for _, t in ipairs(folder:GetChildren()) do
+                if t:IsA("Tool") then
+                    local found = false
+                    for _, n in ipairs(WeaponList) do
+                        if n == t.Name then
+                            found = true
+                            break
+                        end
+                    end
+                    if not found then
+                        table.insert(WeaponList, t.Name)
+                    end
+                end
+            end
+        end
+        addFrom(bag)
+        addFrom(c)
+    end)
+    if #WeaponList == 0 then
+        table.insert(WeaponList, "Combat")
+    end
+    if WeaponIndex > #WeaponList then
+        WeaponIndex = 1
+    end
+    SelectWeapon = WeaponList[WeaponIndex]
+end
+
+local function NextWeapon()
+    ScanWeapons()
+    WeaponIndex = WeaponIndex + 1
+    if WeaponIndex > #WeaponList then
+        WeaponIndex = 1
+    end
+    SelectWeapon = WeaponList[WeaponIndex]
+    if _G.AutoEquip then
+        EquipTool(SelectWeapon)
+    end
+    return SelectWeapon
+end
+
+local function RefreshWeapon()
+    pcall(function()
+        local name = SelectWeapon
+        if type(name) == "string" and #name > 0 then
+            local bag = LP:FindFirstChild("Backpack")
+            local c = Char()
+            local has = (c and c:FindFirstChild(name)) or (bag and bag:FindFirstChild(name))
+            if has then
+                return
+            end
+        end
+        ScanWeapons()
+    end)
+end
+
+local function LoadCombat()
+    pcall(function()
+        local ps = LP:FindFirstChild("PlayerScripts")
+        if ps and ps:FindFirstChild("CombatFramework") then
+            AC = require(ps.CombatFramework)
+            return
+        end
+    end)
+    pcall(function()
+        if type(getreg) == "function" then
+            for _, v in pairs(getreg()) do
+                if type(v) == "table" and rawget(v, "activeController") then
+                    AC = v
+                    break
+                end
+            end
+        end
+    end)
+end
+
+local function AttackNoCoolDown()
+    pcall(function()
+        if not AC then
+            LoadCombat()
+        end
+        local c = AC and AC.activeController
+        if c then
+            c.timeToNextAttack = 0
+            c.attacking = false
+            c.blocking = false
+            c.hitboxMagnitude = HITBOX
+            if type(c.increment) == "number" then
+                c.increment = 99
+            end
+            if type(c.focusStart) == "number" then
+                c.focusStart = 0
+            end
+            pcall(function()
+                if c.currentAttackTrack then
+                    c.currentAttackTrack:Stop()
+                    c.currentAttackTrack = nil
+                end
+            end)
+            if type(c.attack) == "function" then
+                c:attack()
+            end
+        end
+    end)
+    pcall(function()
+        local tool = Char() and Char():FindFirstChildOfClass("Tool")
+        if tool then
+            tool:Activate()
+        end
+    end)
+    pcall(function()
+        if VIM then
+            local cam = workspace.CurrentCamera
+            local vp = cam and cam.ViewportSize or Vector2.new(1920, 1080)
+            local x = vp.X * 0.5
+            local y = vp.Y * 0.5
+            VIM:SendMouseButtonEvent(x, y, 0, true, game, 1)
+            task.wait(0.005)
+            VIM:SendMouseButtonEvent(x, y, 0, false, game, 1)
+        else
+            VU:CaptureController()
+            VU:Button1Down(Vector2.new())
+            task.wait(0.005)
+            VU:Button1Up(Vector2.new())
+        end
+    end)
+end
+
+local function TweenTo(cf, speed)
+    local h = HRP()
+    if not h or not cf then
+        return
+    end
+    CancelTween(moveTween)
+    CancelTween(floatTween)
+    speed = speed or TWEEN_SPEED
+    pcall(function()
+        local dist = (h.Position - cf.Position).Magnitude
+        if dist < 5 then
+            h.CFrame = cf
+            ZeroVel()
+            return
+        end
+        local t = math.clamp(dist / speed, 0.15, 6)
+        moveTween = TweenService:Create(h, TweenInfo.new(t, Enum.EasingStyle.Linear), { CFrame = cf })
+        moveTween:Play()
+        moveTween.Completed:Wait()
+    end)
+    ZeroVel()
+end
+
+local function FloatOn(mob)
+    local h = HRP()
+    local eh = mob and mob:FindFirstChild("HumanoidRootPart")
+    if not h or not eh then
+        return
+    end
+    local goalPos = eh.Position + Vector3.new(0, FLOAT_HEIGHT, 0)
+    local goalCF = CFrame.lookAt(goalPos, eh.Position + Vector3.new(0, 0.35, 0))
+    local dist = (h.Position - goalPos).Magnitude
+    local hu = Hum()
+    if hu then
+        hu.WalkSpeed = 0
+        hu.JumpPower = 0
+        hu.AutoRotate = false
+    end
+    if dist > 80 then
+        CancelTween(floatTween)
+        TweenTo(goalCF)
+        return
+    end
+    if dist <= 2.5 then
+        CancelTween(floatTween)
+        h.CFrame = goalCF
+        ZeroVel()
+        return
+    end
+    CancelTween(floatTween)
+    local t = math.clamp(dist / 100, 0.06, FLOAT_TWEEN_TIME)
+    floatTween = TweenService:Create(
+        h,
+        TweenInfo.new(t, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+        { CFrame = goalCF }
+    )
+    floatTween:Play()
+    ZeroVel()
+end
+
+local function StayOnRaidIsland(islandCF)
+    local h = HRP()
+    if not h or not islandCF then
+        return
+    end
+    local goalPos = islandCF.Position + Vector3.new(0, FLOAT_HEIGHT, 0)
+    local goalCF = CFrame.new(goalPos) * CFrame.Angles(math.rad(-25), 0, 0)
+    local dist = (h.Position - goalPos).Magnitude
+    local hu = Hum()
+    if hu then
+        hu.WalkSpeed = 0
+        hu.JumpPower = 0
+        hu.AutoRotate = false
+    end
+    if dist > 12 then
+        CancelTween(floatTween)
+        local t = math.clamp(dist / RAID_TWEEN_SPEED, 0.12, 4)
+        floatTween = TweenService:Create(
+            h,
+            TweenInfo.new(t, Enum.EasingStyle.Linear),
+            { CFrame = goalCF }
+        )
+        floatTween:Play()
+    else
+        CancelTween(floatTween)
+        h.CFrame = goalCF
+    end
+    ZeroVel()
+end
+
+local function ExpandHitbox(mob)
+    pcall(function()
+        local r = mob:FindFirstChild("HumanoidRootPart")
+        if r then
+            r.Size = Vector3.new(120, 120, 120)
+            r.Transparency = 1
+            r.CanCollide = false
+        end
+        local hum = mob:FindFirstChildOfClass("Humanoid")
+        if hum then
+            hum.JumpPower = 0
+            hum.WalkSpeed = 0
+        end
+    end)
+end
+
+local function IsAliveEnemy(e)
+    if not e then
+        return false
+    end
+    local hum = e:FindFirstChildOfClass("Humanoid")
+    local root = e:FindFirstChild("HumanoidRootPart")
+    return hum and root and hum.Health > 0
+end
+
+local function FindRaidMobNear(islandCF)
+    local best = nil
+    local bestD = RAID_ISLAND_RANGE
+    local origin = islandCF.Position
+    pcall(function()
+        for _, e in ipairs(workspace.Enemies:GetChildren()) do
+            if IsAliveEnemy(e) then
+                local d = (e.HumanoidRootPart.Position - origin).Magnitude
+                if d < bestD then
+                    bestD = d
+                    best = e
+                end
+            end
+        end
+    end)
+    return best
+end
+
+local function GoNextRaidIsland()
+    raidIslandIndex = raidIslandIndex + 1
+    raidArrived = false
+    raidNoMobTimer = 0
+    if raidIslandIndex > #RaidIslands then
+        raidIslandIndex = #RaidIslands
+        raidArrived = true
+        _G.AutoRaid = false
+        print("[Raid] จบเกาะ 5 · ค้างเกาะสุดท้าย")
+    else
+        print("[Raid] ไปเกาะ", raidIslandIndex)
+    end
+end
+
+local function CheckLevel()
+    local Lv = GetLevel()
+    if Lv < 10 then
+        Ms, NameQuest, QuestLv, NameMon = "Bandit", "BanditQuest1", 1, "Bandit"
+        CFrameQ = CFrame.new(1059, 17, 1546)
+    elseif Lv < 15 then
+        Ms, NameQuest, QuestLv, NameMon = "Monkey", "JungleQuest", 1, "Monkey"
+        CFrameQ = CFrame.new(-1601, 37, 152)
+    elseif Lv < 30 then
+        Ms, NameQuest, QuestLv, NameMon = "Gorilla", "JungleQuest", 2, "Gorilla"
+        CFrameQ = CFrame.new(-1601, 37, 152)
+    elseif Lv < 40 then
+        Ms, NameQuest, QuestLv, NameMon = "Pirate", "BuggyQuest1", 1, "Pirate"
+        CFrameQ = CFrame.new(-1140, 5, -3827)
+    elseif Lv < 60 then
+        Ms, NameQuest, QuestLv, NameMon = "Brute", "BuggyQuest1", 2, "Brute"
+        CFrameQ = CFrame.new(-1140, 5, -3827)
+    elseif Lv < 75 then
+        Ms, NameQuest, QuestLv, NameMon = "Desert Bandit", "DesertQuest", 1, "Desert Bandit"
+        CFrameQ = CFrame.new(897, 6, 4389)
+    elseif Lv < 90 then
+        Ms, NameQuest, QuestLv, NameMon = "Desert Officer", "DesertQuest", 2, "Desert Officer"
+        CFrameQ = CFrame.new(897, 6, 4389)
+    elseif Lv < 100 then
+        Ms, NameQuest, QuestLv, NameMon = "Snow Bandit", "SnowQuest", 1, "Snow Bandit"
+        CFrameQ = CFrame.new(1385, 87, -1298)
+    elseif Lv < 120 then
+        Ms, NameQuest, QuestLv, NameMon = "Snowman", "SnowQuest", 2, "Snowman"
+        CFrameQ = CFrame.new(1385, 87, -1298)
+    elseif Lv < 150 then
+        Ms, NameQuest, QuestLv, NameMon = "Chief Petty Officer", "MarineQuest2", 1, "Chief Petty Officer"
+        CFrameQ = CFrame.new(-5035, 29, -4325)
+    elseif Lv < 175 then
+        Ms, NameQuest, QuestLv, NameMon = "Sky Bandit", "SkyQuest", 1, "Sky Bandit"
+        CFrameQ = CFrame.new(-4842, 718, -2623)
+    elseif Lv < 190 then
+        Ms, NameQuest, QuestLv, NameMon = "Dark Master", "SkyQuest", 2, "Dark Master"
+        CFrameQ = CFrame.new(-4842, 718, -2623)
+    elseif Lv < 210 then
+        Ms, NameQuest, QuestLv, NameMon = "Prisoner", "PrisonerQuest", 1, "Prisoner"
+        CFrameQ = CFrame.new(5309, 2, 475)
+    elseif Lv < 250 then
+        Ms, NameQuest, QuestLv, NameMon = "Dangerous Prisoner", "PrisonerQuest", 2, "Dangerous Prisoner"
+        CFrameQ = CFrame.new(5309, 2, 475)
+    elseif Lv < 275 then
+        Ms, NameQuest, QuestLv, NameMon = "Toga Warrior", "ColosseumQuest", 1, "Toga Warrior"
+        CFrameQ = CFrame.new(-1577, 8, -2986)
+    elseif Lv < 300 then
+        Ms, NameQuest, QuestLv, NameMon = "Gladiator", "ColosseumQuest", 2, "Gladiator"
+        CFrameQ = CFrame.new(-1577, 8, -2986)
+    elseif Lv < 325 then
+        Ms, NameQuest, QuestLv, NameMon = "Military Soldier", "MagmaQuest", 1, "Military Soldier"
+        CFrameQ = CFrame.new(-5314, 12, 8516)
+    elseif Lv < 375 then
+        Ms, NameQuest, QuestLv, NameMon = "Military Spy", "MagmaQuest", 2, "Military Spy"
+        CFrameQ = CFrame.new(-5314, 12, 8516)
+    elseif Lv < 400 then
+        Ms, NameQuest, QuestLv, NameMon = "Fishman Warrior", "FishmanQuest", 1, "Fishman Warrior"
+        CFrameQ = CFrame.new(61123, 18, 1569)
+    elseif Lv < 450 then
+        Ms, NameQuest, QuestLv, NameMon = "Fishman Commando", "FishmanQuest", 2, "Fishman Commando"
+        CFrameQ = CFrame.new(61123, 18, 1569)
+    elseif Lv < 480 then
+        Ms, NameQuest, QuestLv, NameMon = "God's Guard", "SkyExp1Quest", 1, "God's Guard"
+        CFrameQ = CFrame.new(-4722, 845, -1954)
+    elseif Lv < 525 then
+        Ms, NameQuest, QuestLv, NameMon = "Shanda", "SkyExp1Quest", 2, "Shanda"
+        CFrameQ = CFrame.new(-7861, 5545, -381)
+    elseif Lv < 555 then
+        Ms, NameQuest, QuestLv, NameMon = "Royal Squad", "SkyExp2Quest", 1, "Royal Squad"
+        CFrameQ = CFrame.new(-7903, 5636, -1412)
+    elseif Lv < 625 then
+        Ms, NameQuest, QuestLv, NameMon = "Royal Soldier", "SkyExp2Quest", 2, "Royal Soldier"
+        CFrameQ = CFrame.new(-7903, 5636, -1412)
+    elseif Lv < 650 then
+        Ms, NameQuest, QuestLv, NameMon = "Galley Pirate", "FountainQuest", 1, "Galley Pirate"
+        CFrameQ = CFrame.new(5256, 39, 4050)
+    elseif Lv < 700 then
+        Ms, NameQuest, QuestLv, NameMon = "Galley Captain", "FountainQuest", 2, "Galley Captain"
+        CFrameQ = CFrame.new(5256, 39, 4050)
+    elseif Lv < 725 then
+        Ms, NameQuest, QuestLv, NameMon = "Raider", "Area1Quest", 1, "Raider"
+        CFrameQ = CFrame.new(-425, 73, 1837)
+    elseif Lv < 775 then
+        Ms, NameQuest, QuestLv, NameMon = "Mercenary", "Area1Quest", 2, "Mercenary"
+        CFrameQ = CFrame.new(-425, 73, 1837)
+    elseif Lv < 800 then
+        Ms, NameQuest, QuestLv, NameMon = "Swan Pirate", "Area2Quest", 1, "Swan Pirate"
+        CFrameQ = CFrame.new(636, 73, 918)
+    elseif Lv < 875 then
+        Ms, NameQuest, QuestLv, NameMon = "Factory Staff", "Area2Quest", 2, "Factory Staff"
+        CFrameQ = CFrame.new(636, 73, 918)
+    elseif Lv < 900 then
+        Ms, NameQuest, QuestLv, NameMon = "Marine Lieutenant", "MarineQuest3", 1, "Marine Lieutenant"
+        CFrameQ = CFrame.new(-2441, 73, -3218)
+    elseif Lv < 950 then
+        Ms, NameQuest, QuestLv, NameMon = "Marine Captain", "MarineQuest3", 2, "Marine Captain"
+        CFrameQ = CFrame.new(-2441, 73, -3218)
+    elseif Lv < 975 then
+        Ms, NameQuest, QuestLv, NameMon = "Zombie", "ZombieQuest", 1, "Zombie"
+        CFrameQ = CFrame.new(-5493, 48, -795)
+    elseif Lv < 1000 then
+        Ms, NameQuest, QuestLv, NameMon = "Vampire", "ZombieQuest", 2, "Vampire"
+        CFrameQ = CFrame.new(-5493, 48, -795)
+    elseif Lv < 1050 then
+        Ms, NameQuest, QuestLv, NameMon = "Snow Trooper", "SnowMountainQuest", 1, "Snow Trooper"
+        CFrameQ = CFrame.new(605, 401, -5371)
+    elseif Lv < 1100 then
+        Ms, NameQuest, QuestLv, NameMon = "Winter Warrior", "SnowMountainQuest", 2, "Winter Warrior"
+        CFrameQ = CFrame.new(605, 401, -5371)
+    elseif Lv < 1125 then
+        Ms, NameQuest, QuestLv, NameMon = "Lab Subordinate", "IceSideQuest", 1, "Lab Subordinate"
+        CFrameQ = CFrame.new(-6060, 16, -4905)
+    elseif Lv < 1175 then
+        Ms, NameQuest, QuestLv, NameMon = "Horned Warrior", "IceSideQuest", 2, "Horned Warrior"
+        CFrameQ = CFrame.new(-6060, 16, -4905)
+    elseif Lv < 1200 then
+        Ms, NameQuest, QuestLv, NameMon = "Magma Ninja", "FireSideQuest", 1, "Magma Ninja"
+        CFrameQ = CFrame.new(-5430, 16, -5298)
+    elseif Lv < 1250 then
+        Ms, NameQuest, QuestLv, NameMon = "Lava Pirate", "FireSideQuest", 2, "Lava Pirate"
+        CFrameQ = CFrame.new(-5430, 16, -5298)
+    elseif Lv < 1275 then
+        Ms, NameQuest, QuestLv, NameMon = "Ship Deckhand", "ShipQuest1", 1, "Ship Deckhand"
+        CFrameQ = CFrame.new(1040, 125, 32911)
+    elseif Lv < 1300 then
+        Ms, NameQuest, QuestLv, NameMon = "Ship Engineer", "ShipQuest1", 2, "Ship Engineer"
+        CFrameQ = CFrame.new(1040, 125, 32911)
+    elseif Lv < 1325 then
+        Ms, NameQuest, QuestLv, NameMon = "Ship Steward", "ShipQuest2", 1, "Ship Steward"
+        CFrameQ = CFrame.new(971, 125, 33246)
+    elseif Lv < 1350 then
+        Ms, NameQuest, QuestLv, NameMon = "Ship Officer", "ShipQuest2", 2, "Ship Officer"
+        CFrameQ = CFrame.new(971, 125, 33246)
+    elseif Lv < 1375 then
+        Ms, NameQuest, QuestLv, NameMon = "Arctic Warrior", "FrostQuest", 1, "Arctic Warrior"
+        CFrameQ = CFrame.new(5668, 28, -6485)
+    elseif Lv < 1425 then
+        Ms, NameQuest, QuestLv, NameMon = "Snow Lurker", "FrostQuest", 2, "Snow Lurker"
+        CFrameQ = CFrame.new(5668, 28, -6485)
+    elseif Lv < 1450 then
+        Ms, NameQuest, QuestLv, NameMon = "Sea Soldier", "ForgottenQuest", 1, "Sea Soldier"
+        CFrameQ = CFrame.new(-3054, 237, -10148)
+    elseif Lv < 1500 then
+        Ms, NameQuest, QuestLv, NameMon = "Water Fighter", "ForgottenQuest", 2, "Water Fighter"
+        CFrameQ = CFrame.new(-3054, 237, -10148)
+    elseif Lv < 1525 then
+        Ms, NameQuest, QuestLv, NameMon = "Pirate Millionaire", "PiratePortQuest", 1, "Pirate Millionaire"
+        CFrameQ = CFrame.new(-450, 108, -5951)
+    elseif Lv < 1575 then
+        Ms, NameQuest, QuestLv, NameMon = "Pistol Billionaire", "PiratePortQuest", 2, "Pistol Billionaire"
+        CFrameQ = CFrame.new(-450, 108, -5951)
+    elseif Lv < 1600 then
+        Ms, NameQuest, QuestLv, NameMon = "Dragon Crew Warrior", "DragonCrewQuest", 1, "Dragon Crew Warrior"
+        CFrameQ = CFrame.new(6735, 127, -711)
+    elseif Lv < 1625 then
+        Ms, NameQuest, QuestLv, NameMon = "Dragon Crew Archer", "DragonCrewQuest", 2, "Dragon Crew Archer"
+        CFrameQ = CFrame.new(6735, 127, -711)
+    elseif Lv < 1650 then
+        Ms, NameQuest, QuestLv, NameMon = "Hydra Enforcer", "HydraTreeQuest", 1, "Hydra Enforcer"
+        CFrameQ = CFrame.new(5447, 602, 749)
+    elseif Lv < 1700 then
+        Ms, NameQuest, QuestLv, NameMon = "Venomous Assailant", "HydraTreeQuest", 2, "Venomous Assailant"
+        CFrameQ = CFrame.new(5447, 602, 749)
+    elseif Lv < 1725 then
+        Ms, NameQuest, QuestLv, NameMon = "Marine Commodore", "MarineTreeIsland", 1, "Marine Commodore"
+        CFrameQ = CFrame.new(2180, 29, -6740)
+    elseif Lv < 1775 then
+        Ms, NameQuest, QuestLv, NameMon = "Marine Rear Admiral", "MarineTreeIsland", 2, "Marine Rear Admiral"
+        CFrameQ = CFrame.new(2180, 29, -6740)
+    elseif Lv < 1800 then
+        Ms, NameQuest, QuestLv, NameMon = "Fishman Raider", "DeepForestIsland", 1, "Fishman Raider"
+        CFrameQ = CFrame.new(-10583, 332, -8758)
+    elseif Lv < 1825 then
+        Ms, NameQuest, QuestLv, NameMon = "Fishman Captain", "DeepForestIsland", 2, "Fishman Captain"
+        CFrameQ = CFrame.new(-10583, 332, -8759)
+    elseif Lv < 1850 then
+        Ms, NameQuest, QuestLv, NameMon = "Forest Pirate", "DeepForestIsland2", 1, "Forest Pirate"
+        CFrameQ = CFrame.new(-13233, 332, -7626)
+    elseif Lv < 1900 then
+        Ms, NameQuest, QuestLv, NameMon = "Mythological Pirate", "DeepForestIsland2", 2, "Mythological Pirate"
+        CFrameQ = CFrame.new(-13233, 332, -7626)
+    elseif Lv < 1925 then
+        Ms, NameQuest, QuestLv, NameMon = "Jungle Pirate", "DeepForestIsland3", 1, "Jungle Pirate"
+        CFrameQ = CFrame.new(-12682, 391, -9902)
+    elseif Lv < 1975 then
+        Ms, NameQuest, QuestLv, NameMon = "Musketeer Pirate", "DeepForestIsland3", 2, "Musketeer Pirate"
+        CFrameQ = CFrame.new(-12682, 391, -9902)
+    elseif Lv < 2000 then
+        Ms, NameQuest, QuestLv, NameMon = "Reborn Skeleton", "HauntedQuest1", 1, "Reborn Skeleton"
+        CFrameQ = CFrame.new(-9481, 142, 5566)
+    elseif Lv < 2025 then
+        Ms, NameQuest, QuestLv, NameMon = "Living Zombie", "HauntedQuest1", 2, "Living Zombie"
+        CFrameQ = CFrame.new(-9481, 142, 5566)
+    elseif Lv < 2050 then
+        Ms, NameQuest, QuestLv, NameMon = "Demonic Soul", "HauntedQuest2", 1, "Demonic Soul"
+        CFrameQ = CFrame.new(-9517, 178, 6078)
+    elseif Lv < 2100 then
+        Ms, NameQuest, QuestLv, NameMon = "Possessed Mummy", "HauntedQuest2", 2, "Possessed Mummy"
+        CFrameQ = CFrame.new(-9517, 178, 6078)
+    elseif Lv < 2125 then
+        Ms, NameQuest, QuestLv, NameMon = "Peanut Scout", "PeanutQuest1", 1, "Peanut Scout"
+        CFrameQ = CFrame.new(-2106, 37, -10196)
+    elseif Lv < 2150 then
+        Ms, NameQuest, QuestLv, NameMon = "Peanut President", "PeanutQuest2", 1, "Peanut President"
+        CFrameQ = CFrame.new(-2106, 37, -10196)
+    elseif Lv < 2200 then
+        Ms, NameQuest, QuestLv, NameMon = "Ice Cream Chef", "IceCreamQuest1", 1, "Ice Cream Chef"
+        CFrameQ = CFrame.new(-819, 65, -10967)
+    elseif Lv < 2225 then
+        Ms, NameQuest, QuestLv, NameMon = "Cookie Crafter", "CakeQuest1", 1, "Cookie Crafter"
+        CFrameQ = CFrame.new(-2022, 37, -12031)
+    elseif Lv < 2250 then
+        Ms, NameQuest, QuestLv, NameMon = "Cake Guard", "CakeQuest1", 2, "Cake Guard"
+        CFrameQ = CFrame.new(-2022, 37, -12031)
+    elseif Lv < 2275 then
+        Ms, NameQuest, QuestLv, NameMon = "Baking Staff", "CakeQuest2", 1, "Baking Staff"
+        CFrameQ = CFrame.new(-1928, 38, -12841)
+    elseif Lv < 2300 then
+        Ms, NameQuest, QuestLv, NameMon = "Head Baker", "CakeQuest2", 2, "Head Baker"
+        CFrameQ = CFrame.new(-1928, 38, -12841)
+    elseif Lv < 2325 then
+        Ms, NameQuest, QuestLv, NameMon = "Cocoa Warrior", "ChocQuest1", 1, "Cocoa Warrior"
+        CFrameQ = CFrame.new(232, 24, -12200)
+    elseif Lv < 2350 then
+        Ms, NameQuest, QuestLv, NameMon = "Chocolate Bar Battler", "ChocQuest1", 2, "Chocolate Bar Battler"
+        CFrameQ = CFrame.new(232, 24, -12200)
+    elseif Lv < 2375 then
+        Ms, NameQuest, QuestLv, NameMon = "Sweet Thief", "ChocQuest2", 1, "Sweet Thief"
+        CFrameQ = CFrame.new(151, 24, -12775)
+    elseif Lv < 2400 then
+        Ms, NameQuest, QuestLv, NameMon = "Candy Rebel", "ChocQuest2", 2, "Candy Rebel"
+        CFrameQ = CFrame.new(151, 24, -12775)
+    elseif Lv < 2425 then
+        Ms, NameQuest, QuestLv, NameMon = "Candy Pirate", "CandyCaneQuest", 1, "Candy Pirate"
+        CFrameQ = CFrame.new(-1149, 14, -14446)
+    elseif Lv < 2450 then
+        Ms, NameQuest, QuestLv, NameMon = "Snow Demon", "CandyCaneQuest", 2, "Snow Demon"
+        CFrameQ = CFrame.new(-1149, 14, -14446)
+    elseif Lv < 2475 then
+        Ms, NameQuest, QuestLv, NameMon = "Isle Outlaw", "TikiQuest1", 1, "Isle Outlaw"
+        CFrameQ = CFrame.new(-16550, 56, -180)
+    elseif Lv < 2500 then
+        Ms, NameQuest, QuestLv, NameMon = "Island Boy", "TikiQuest1", 2, "Island Boy"
+        CFrameQ = CFrame.new(-16550, 56, -180)
+    elseif Lv < 2525 then
+        Ms, NameQuest, QuestLv, NameMon = "Sun-kissed Warrior", "TikiQuest2", 1, "Sun-kissed Warrior"
+        CFrameQ = CFrame.new(-16541, 55, 1051)
+    elseif Lv < 2550 then
+        Ms, NameQuest, QuestLv, NameMon = "Isle Champion", "TikiQuest2", 2, "Isle Champion"
+        CFrameQ = CFrame.new(-16541, 55, 1051)
+    elseif Lv < 2575 then
+        Ms, NameQuest, QuestLv, NameMon = "Serpent Hunter", "TikiQuest3", 1, "Serpent Hunter"
+        CFrameQ = CFrame.new(-16665, 105, 1580)
+    elseif Lv < 2600 then
+        Ms, NameQuest, QuestLv, NameMon = "Skulls Slayer", "TikiQuest3", 2, "Skulls Slayer"
+        CFrameQ = CFrame.new(-16665, 105, 1580)
+    elseif Lv < 2625 then
+        Ms, NameQuest, QuestLv, NameMon = "Reef Bandit", "SubmergedQuest1", 1, "Reef Bandit"
+        CFrameQ = CFrame.new(10782, -2088, 9259)
+    elseif Lv < 2650 then
+        Ms, NameQuest, QuestLv, NameMon = "Coral Pirate", "SubmergedQuest1", 2, "Coral Pirate"
+        CFrameQ = CFrame.new(10782, -2088, 9259)
+    elseif Lv < 2675 then
+        Ms, NameQuest, QuestLv, NameMon = "Sea Chanter", "SubmergedQuest2", 1, "Sea Chanter"
+        CFrameQ = CFrame.new(10888, -2086, 10033)
+    elseif Lv < 2700 then
+        Ms, NameQuest, QuestLv, NameMon = "Ocean Prophet", "SubmergedQuest2", 2, "Ocean Prophet"
+        CFrameQ = CFrame.new(10888, -2086, 10033)
+    elseif Lv < 2725 then
+        Ms, NameQuest, QuestLv, NameMon = "High Disciple", "SubmergedQuest3", 1, "High Disciple"
+        CFrameQ = CFrame.new(9635, -1992, 9616)
+    else
+        Ms, NameQuest, QuestLv, NameMon = "Grand Devotee", "SubmergedQuest3", 2, "Grand Devotee"
+        CFrameQ = CFrame.new(9635, -1992, 9616)
+    end
+    Pos = CFrame.new(0, FLOAT_HEIGHT, 0)
+end
+
+local function TakeQuest()
+    pcall(function()
+        RS.Remotes.CommF_:InvokeServer("StartQuest", NameQuest, QuestLv)
+    end)
+end
+
+local function AbandonQuest()
+    pcall(function()
+        RS.Remotes.CommF_:InvokeServer("AbandonQuest")
+    end)
+end
+
+local function QuestReady()
+    local ready = false
+    pcall(function()
+        local q = LP.PlayerGui.Main.Quest
+        if q.Visible and type(NameMon) == "string" and #NameMon > 0 then
+            local t = q.Container.QuestTitle.Title.Text
+            if string.find(t, NameMon) then
+                ready = true
+            end
+        end
+    end)
+    return ready
+end
+
+-------------------------------------------------
+-- UI
+-------------------------------------------------
+local PG = LP:WaitForChild("PlayerGui", 30)
+if not PG then
+    return
+end
+
+pcall(function()
+    local old = PG:FindFirstChild("DekuzhubUI")
+    if old then
+        old:Destroy()
+    end
+end)
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "DekuzhubUI"
+gui.ResetOnSpawn = false
+gui.Parent = PG
+
+local main = Instance.new("Frame")
+main.Size = UDim2.new(0, 210, 0, 310)
+main.Position = UDim2.new(0, 14, 0.28, 0)
+main.BackgroundColor3 = Color3.fromRGB(16, 20, 34)
+main.BorderSizePixel = 0
+main.Active = true
+main.Draggable = true
+main.Parent = gui
+Instance.new("UICorner", main).CornerRadius = UDim.new(0, 10)
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, -40, 0, 30)
+title.Position = UDim2.new(0, 10, 0, 4)
+title.BackgroundTransparency = 1
+title.Text = "Dekuzhub"
+title.TextColor3 = Color3.fromRGB(100, 170, 255)
+title.Font = Enum.Font.GothamBold
+title.TextSize = 16
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.Parent = main
+
+local closeBtn = Instance.new("TextButton")
+closeBtn.Size = UDim2.new(0, 26, 0, 26)
+closeBtn.Position = UDim2.new(1, -30, 0, 5)
+closeBtn.BackgroundColor3 = Color3.fromRGB(50, 30, 40)
+closeBtn.Text = "X"
+closeBtn.TextColor3 = Color3.new(1, 1, 1)
+closeBtn.Font = Enum.Font.GothamBold
+closeBtn.TextSize = 13
+closeBtn.Parent = main
+Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 6)
+
+local openBtn = Instance.new("TextButton")
+openBtn.Size = UDim2.new(0, 44, 0, 44)
+openBtn.Position = UDim2.new(0, 14, 0.5, -22)
+openBtn.BackgroundColor3 = Color3.fromRGB(50, 120, 255)
+openBtn.Text = "D"
+openBtn.TextColor3 = Color3.new(1, 1, 1)
+openBtn.Font = Enum.Font.GothamBold
+openBtn.TextSize = 18
+openBtn.Visible = false
+openBtn.Parent = gui
+Instance.new("UICorner", openBtn).CornerRadius = UDim.new(1, 0)
+
+closeBtn.MouseButton1Click:Connect(function()
+    main.Visible = false
+    openBtn.Visible = true
+end)
+openBtn.MouseButton1Click:Connect(function()
+    main.Visible = true
+    openBtn.Visible = false
+end)
+
+local y = 40
+local function addToggle(label, key, default)
+    local on = default and true or false
+    _G[key] = on
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.new(1, -16, 0, 28)
+    b.Position = UDim2.new(0, 8, 0, y)
+    b.BackgroundColor3 = Color3.fromRGB(30, 38, 58)
+    b.Text = label .. (on and ": ON" or ": OFF")
+    b.TextColor3 = Color3.new(1, 1, 1)
+    b.Font = Enum.Font.Gotham
+    b.TextSize = 12
+    b.Parent = main
+    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+    b.MouseButton1Click:Connect(function()
+        on = not on
+        _G[key] = on
+        b.Text = label .. (on and ": ON" or ": OFF")
+        if key == "AutoRaid" and on then
+            raidIslandIndex = 1
+            raidArrived = false
+            raidNoMobTimer = 0
+        end
+        if not on then
+            CancelTween(floatTween)
+            CancelTween(moveTween)
+            pcall(function()
+                local hu = Hum()
+                if hu then
+                    hu.WalkSpeed = 16
+                    hu.AutoRotate = true
+                end
+            end)
+        end
+    end)
+    y = y + 32
+end
+
+addToggle("Auto Level", "AutoLevel", false)
+addToggle("Auto Near", "AutoNear", false)
+addToggle("Auto Raid", "AutoRaid", false)
+addToggle("Auto Equip", "AutoEquip", true)
+addToggle("Auto Haki", "AutoHaki", true)
+
+ScanWeapons()
+
+local wepBtn = Instance.new("TextButton")
+wepBtn.Size = UDim2.new(1, -16, 0, 28)
+wepBtn.Position = UDim2.new(0, 8, 0, y)
+wepBtn.BackgroundColor3 = Color3.fromRGB(40, 55, 90)
+wepBtn.Text = "Weapon: " .. SelectWeapon
+wepBtn.TextColor3 = Color3.new(1, 1, 1)
+wepBtn.Font = Enum.Font.Gotham
+wepBtn.TextSize = 12
+wepBtn.Parent = main
+Instance.new("UICorner", wepBtn).CornerRadius = UDim.new(0, 6)
+wepBtn.MouseButton1Click:Connect(function()
+    local name = NextWeapon()
+    wepBtn.Text = "Weapon: " .. name
+end)
+y = y + 32
+
+local tip = Instance.new("TextLabel")
+tip.Size = UDim2.new(1, -16, 0, 40)
+tip.Position = UDim2.new(0, 8, 0, y + 2)
+tip.BackgroundTransparency = 1
+tip.Text = "Tap Weapon to cycle\nEnter Raid before Auto Raid"
+tip.TextColor3 = Color3.fromRGB(140, 160, 190)
+tip.Font = Enum.Font.Gotham
+tip.TextSize = 11
+tip.TextWrapped = true
+tip.Parent = main
+
+-------------------------------------------------
+-- LOOPS
+-------------------------------------------------
+RunService.Stepped:Connect(function()
+    if not (_G.AutoLevel or _G.AutoNear or _G.AutoRaid) then
+        return
+    end
+    pcall(function()
+        local c = Char()
+        if not c then
+            return
+        end
+        for _, p in ipairs(c:GetDescendants()) do
+            if p:IsA("BasePart") then
+                p.CanCollide = false
+            end
+        end
+        ZeroVel()
+    end)
+end)
+
+RunService.RenderStepped:Connect(function()
+    if not (_G.AutoLevel or _G.AutoNear or _G.AutoRaid) then
+        return
+    end
+    ZeroVel()
+    pcall(function()
+        if not AC then
+            LoadCombat()
+        end
+        local c = AC and AC.activeController
+        if c then
+            c.timeToNextAttack = 0
+            c.hitboxMagnitude = HITBOX
+            c.attacking = false
+        end
+    end)
+end)
+
+task.spawn(function()
+    while true do
+        if not _G.AutoLevel then
+            task.wait(0.15)
+        else
+            pcall(function()
+                CheckLevel()
+                RefreshWeapon()
+                AutoHaki()
+                if _G.AutoEquip then
+                    EquipTool(SelectWeapon)
+                end
+                if not QuestReady() then
+                    AbandonQuest()
+                    task.wait(0.15)
+                    local h = HRP()
+                    if h and CFrameQ then
+                        if (h.Position - CFrameQ.Position).Magnitude > 10 then
+                            TweenTo(CFrameQ * CFrame.new(0, 4, 0))
+                        end
+                        local h2 = HRP()
+                        if h2 and (h2.Position - CFrameQ.Position).Magnitude <= 14 then
+                            TakeQuest()
+                            task.wait(0.4)
+                        end
+                    end
+                    return
+                end
+                local target = nil
+                local bestD = DETECT_RANGE
+                local hrp = HRP()
+                for _, e in ipairs(workspace.Enemies:GetChildren()) do
+                    if e.Name == Ms and IsAliveEnemy(e) then
+                        if hrp then
+                            local d = (e.HumanoidRootPart.Position - hrp.Position).Magnitude
+                            if d < bestD then
+                                bestD = d
+                                target = e
+                            end
+                        else
+                            target = e
+                            break
+                        end
+                    end
+                end
+                if target then
+                    ExpandHitbox(target)
+                    FloatOn(target)
+                    AttackNoCoolDown()
+                else
+                    pcall(function()
+                        local world = workspace:FindFirstChild("_WorldOrigin")
+                        local spawns = world and world:FindFirstChild("EnemySpawns")
+                        if not spawns or type(NameMon) \~= "string" or #NameMon == 0 then
+                            return
+                        end
+                        for _, s in ipairs(spawns:GetChildren()) do
+                            if string.find(s.Name, NameMon) then
+                                local p = s:FindFirstChild("HumanoidRootPart") or s.PrimaryPart
+                                if p then
+                                    TweenTo(p.CFrame * Pos)
+                                elseif s:IsA("BasePart") then
+                                    TweenTo(s.CFrame * Pos)
+                                end
+                                break
+                            end
+                        end
+                    end)
+                end
+            end)
+            task.wait(FAST_DELAY)
+        end
+    end
+end)
+
+task.spawn(function()
+    while true do
+        if not _G.AutoNear then
+            task.wait(0.15)
+        else
+            pcall(function()
+                RefreshWeapon()
+                AutoHaki()
+                if _G.AutoEquip then
+                    EquipTool(SelectWeapon)
+                end
+                local h = HRP()
+                if not h then
+                    return
+                end
+                local best = nil
+                local bestD = DETECT_RANGE
+                for _, e in ipairs(workspace.Enemies:GetChildren()) do
+                    if IsAliveEnemy(e) then
+                        local d = (e.HumanoidRootPart.Position - h.Position).Magnitude
+                        if d < bestD then
+                            bestD = d
+                            best = e
+                        end
+                    end
+                end
+                if best then
+                    ExpandHitbox(best)
+                    FloatOn(best)
+                    AttackNoCoolDown()
+                end
+            end)
+            task.wait(FAST_DELAY)
+        end
+    end
+end)
+
+task.spawn(function()
+    while true do
+        if not _G.AutoRaid then
+            task.wait(0.2)
+        else
+            pcall(function()
+                RefreshWeapon()
+                AutoHaki()
+                if _G.AutoEquip then
+                    EquipTool(SelectWeapon)
+                end
+                if raidIslandIndex < 1 then
+                    raidIslandIndex = 1
+                end
+                if raidIslandIndex > #RaidIslands then
+                    raidIslandIndex = #RaidIslands
+                end
+                local islandCF = RaidIslands[raidIslandIndex]
+                local h = HRP()
+                if not h then
+                    return
+                end
+                local toIsland = (h.Position - islandCF.Position).Magnitude
+                if not raidArrived then
+                    if toIsland > ARRIVE_DIST then
+                        TweenTo(islandCF * CFrame.new(0, 8, 0), RAID_TWEEN_SPEED)
+                        return
+                    end
+                    raidArrived = true
+                    raidNoMobTimer = 0
+                end
+                local mob = FindRaidMobNear(islandCF)
+                if mob then
+                    raidNoMobTimer = 0
+                    ExpandHitbox(mob)
+                    FloatOn(mob)
+                    AttackNoCoolDown()
+                else
+                    StayOnRaidIsland(islandCF)
+                    raidNoMobTimer = raidNoMobTimer + math.max(FAST_DELAY, 0.05)
+                    if raidNoMobTimer >= RAID_NO_MOB_WAIT then
+                        if raidIslandIndex < #RaidIslands then
+                            GoNextRaidIsland()
+                        else
+                            raidNoMobTimer = 0
+                        end
+                    end
+                end
+            end)
+            task.wait(FAST_DELAY)
+        end
+    end
+end)
+
+task.spawn(function()
+    local function hook(c)
+        if not c then
+            return
+        end
+        local st = c:FindFirstChild("Stun")
+        if st then
+            st.Changed:Connect(function()
+                pcall(function()
+                    if c:FindFirstChild("Stun") then
+                        c.Stun.Value = 0
+                    end
+                end)
+            end)
+        end
+    end
+    if LP.Character then
+        hook(LP.Character)
+    end
+    LP.CharacterAdded:Connect(function(c)
+        task.wait(0.5)
+        hook(c)
+        AC = nil
+        CancelTween(floatTween)
+        CancelTween(moveTween)
+        raidArrived = false
+    end)
+end)
+
+task.spawn(function()
+    while true do
+        task.wait(0.4)
+        if _G.AutoLevel or _G.AutoNear or _G.AutoRaid then
+            RefreshWeapon()
+            if _G.AutoEquip then
+                EquipTool(SelectWeapon)
+            end
+        end
+    end
+end)
+
+task.spawn(function()
+    while true do
+        task.wait(60)
+        pcall(function()
+            VU:CaptureController()
+            VU:ClickButton2(Vector2.new())
+        end)
+    end
+end)
+
+LoadCombat()
+ScanWeapons()
+RefreshWeapon()
+print("[Dekuzhub] Ready")
