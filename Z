@@ -1,0 +1,510 @@
+-- D COMBAT UI
+-- LocalScript
+-- Roblox Studio / เกมของคุณเอง
+
+repeat task.wait() until game:IsLoaded()
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local LP = Players.LocalPlayer
+
+local LOGO = "rbxassetid://120245531583106"
+
+local RANGE = 450
+local ATTACK_DELAY = 0.08
+local FLOAT_HEIGHT = 5
+local FLY_SPEED = 10
+
+local State = {
+	TargetNearest = true,
+	Lock = false,
+	Fly = false,
+	Aim = false,
+	AutoAttack = false
+}
+
+local FlyPosition
+local CurrentTarget
+local LastAttack = 0
+
+--==================================================
+-- REMOTE
+--==================================================
+
+local AttackRemote =
+	ReplicatedStorage
+		:WaitForChild("Remotes")
+		:WaitForChild("Attack")
+
+--==================================================
+-- CHARACTER
+--==================================================
+
+local function GetRoot()
+	local Character = LP.Character
+	return Character and Character:FindFirstChild("HumanoidRootPart")
+end
+
+--==================================================
+-- ENEMY
+--==================================================
+
+local function GetNearestEnemy()
+
+	local Root = GetRoot()
+	if not Root then
+		return nil
+	end
+
+	local Enemies = workspace:FindFirstChild("Enemies")
+	if not Enemies then
+		return nil
+	end
+
+	local Nearest
+	local NearestDistance = RANGE
+
+	for _, Enemy in ipairs(Enemies:GetChildren()) do
+
+		local Humanoid =
+			Enemy:FindFirstChildOfClass("Humanoid")
+
+		local EnemyRoot =
+			Enemy:FindFirstChild("HumanoidRootPart")
+			or Enemy:FindFirstChild("UpperTorso")
+			or Enemy:FindFirstChild("Torso")
+
+		if Humanoid
+			and EnemyRoot
+			and Humanoid.Health > 0 then
+
+			local Distance =
+				(Root.Position - EnemyRoot.Position).Magnitude
+
+			if Distance <= NearestDistance then
+				NearestDistance = Distance
+				Nearest = Enemy
+			end
+		end
+	end
+
+	return Nearest
+end
+
+local function GetTargetRoot(Target)
+
+	if not Target then
+		return nil
+	end
+
+	return Target:FindFirstChild("HumanoidRootPart")
+		or Target:FindFirstChild("UpperTorso")
+		or Target:FindFirstChild("Torso")
+end
+
+--==================================================
+-- COMBAT
+--==================================================
+
+local function CombatAttack(Target)
+
+	if not Target then
+		return
+	end
+
+	local Root = GetRoot()
+	local TargetRoot = GetTargetRoot(Target)
+	local Humanoid =
+		Target:FindFirstChildOfClass("Humanoid")
+
+	if not Root or not TargetRoot or not Humanoid then
+		return
+	end
+
+	if Humanoid.Health <= 0 then
+		return
+	end
+
+	local Distance =
+		(Root.Position - TargetRoot.Position).Magnitude
+
+	if Distance > RANGE then
+		return
+	end
+
+	-- ให้ Server เป็นผู้ตรวจสอบ Target,
+	-- ระยะ, cooldown และ Damage
+	AttackRemote:FireServer(Target)
+end
+
+--==================================================
+-- GUI
+--==================================================
+
+local Gui = Instance.new("ScreenGui")
+Gui.Name = "D_Combat"
+Gui.ResetOnSpawn = false
+Gui.Parent = LP:WaitForChild("PlayerGui")
+
+local Main = Instance.new("Frame")
+Main.Size = UDim2.fromOffset(210, 310)
+Main.Position = UDim2.new(0, 25, 0.5, -155)
+Main.BackgroundColor3 = Color3.fromRGB(12,18,36)
+Main.BorderSizePixel = 0
+Main.Parent = Gui
+
+Instance.new("UICorner", Main).CornerRadius = UDim.new(0,10)
+
+--==================================================
+-- HEADER
+--==================================================
+
+local Header = Instance.new("Frame")
+Header.Size = UDim2.new(1,0,0,55)
+Header.BackgroundTransparency = 1
+Header.Parent = Main
+
+local HeaderLogo = Instance.new("ImageLabel")
+HeaderLogo.Size = UDim2.fromOffset(38,38)
+HeaderLogo.Position = UDim2.fromOffset(8,8)
+HeaderLogo.BackgroundTransparency = 1
+HeaderLogo.Image = LOGO
+HeaderLogo.Parent = Header
+
+local Title = Instance.new("TextLabel")
+Title.Size = UDim2.new(1,-55,1,0)
+Title.Position = UDim2.fromOffset(55,0)
+Title.BackgroundTransparency = 1
+Title.Text = "D · COMBAT"
+Title.TextColor3 = Color3.fromRGB(230,240,255)
+Title.TextSize = 17
+Title.Font = Enum.Font.GothamBold
+Title.TextXAlignment = Enum.TextXAlignment.Left
+Title.Parent = Header
+
+--==================================================
+-- BUTTON
+--==================================================
+
+local function Button(Text,Y)
+
+	local B = Instance.new("TextButton")
+
+	B.Size = UDim2.new(1,-20,0,36)
+	B.Position = UDim2.fromOffset(10,Y)
+
+	B.BackgroundColor3 =
+		Color3.fromRGB(25,35,60)
+
+	B.BorderSizePixel = 0
+	B.Text = Text
+	B.TextColor3 =
+		Color3.fromRGB(220,230,245)
+
+	B.TextSize = 12
+	B.Font = Enum.Font.GothamBold
+	B.Parent = Main
+
+	Instance.new("UICorner",B).CornerRadius =
+		UDim.new(0,7)
+
+	return B
+end
+
+local TargetButton =
+	Button("TARGET : NEAREST",60)
+
+local LockButton =
+	Button("LOCK : OFF",102)
+
+local FlyButton =
+	Button("FLY : OFF",144)
+
+local AimButton =
+	Button("AIM : OFF",186)
+
+local AttackButton =
+	Button("AUTO ATTACK : OFF",228)
+
+--==================================================
+-- BUTTON EVENTS
+--==================================================
+
+TargetButton.Activated:Connect(function()
+
+	State.TargetNearest = true
+
+	CurrentTarget =
+		GetNearestEnemy()
+
+	if CurrentTarget then
+		TargetButton.Text =
+			"TARGET : "..CurrentTarget.Name
+	else
+		TargetButton.Text =
+			"TARGET : NONE"
+	end
+
+end)
+
+LockButton.Activated:Connect(function()
+
+	State.Lock = not State.Lock
+
+	LockButton.Text =
+		State.Lock
+		and "LOCK : ON"
+		or "LOCK : OFF"
+
+end)
+
+FlyButton.Activated:Connect(function()
+
+	State.Fly = not State.Fly
+
+	if State.Fly then
+
+		local Root = GetRoot()
+
+		if Root then
+			FlyPosition = Root.Position
+		end
+
+		FlyButton.Text = "FLY : ON"
+
+	else
+
+		FlyPosition = nil
+		FlyButton.Text = "FLY : OFF"
+
+	end
+end)
+
+AimButton.Activated:Connect(function()
+
+	State.Aim = not State.Aim
+
+	AimButton.Text =
+		State.Aim
+		and "AIM : ON"
+		or "AIM : OFF"
+
+end)
+
+AttackButton.Activated:Connect(function()
+
+	State.AutoAttack =
+		not State.AutoAttack
+
+	AttackButton.Text =
+		State.AutoAttack
+		and "AUTO ATTACK : ON"
+		or "AUTO ATTACK : OFF"
+
+end)
+
+--==================================================
+-- MOVEMENT / AIM
+--==================================================
+
+RunService.RenderStepped:Connect(function(DT)
+
+	local Root = GetRoot()
+	if not Root then
+		return
+	end
+
+	CurrentTarget =
+		GetNearestEnemy()
+
+	local TargetRoot =
+		GetTargetRoot(CurrentTarget)
+
+	-- LOCK
+	if State.Lock and TargetRoot then
+
+		local Goal =
+			TargetRoot.Position +
+			Vector3.new(0,FLOAT_HEIGHT,0)
+
+		local Alpha =
+			math.clamp(DT * FLY_SPEED,0,1)
+
+		Root.CFrame =
+			CFrame.new(
+				Root.Position:Lerp(
+					Goal,
+					Alpha
+				)
+			)
+
+		Root.AssemblyLinearVelocity =
+			Vector3.zero
+
+		Root.AssemblyAngularVelocity =
+			Vector3.zero
+
+	elseif State.Fly and FlyPosition then
+
+		Root.CFrame =
+			CFrame.new(FlyPosition)
+
+		Root.AssemblyLinearVelocity =
+			Vector3.zero
+
+		Root.AssemblyAngularVelocity =
+			Vector3.zero
+	end
+
+	-- AIM
+	if State.Aim and TargetRoot then
+
+		local Camera =
+			workspace.CurrentCamera
+
+		if Camera then
+
+			Camera.CFrame =
+				CFrame.lookAt(
+					Camera.CFrame.Position,
+					TargetRoot.Position +
+						Vector3.new(0,1.5,0)
+				)
+		end
+	end
+end)
+
+--==================================================
+-- AUTO ATTACK
+--==================================================
+
+RunService.Heartbeat:Connect(function()
+
+	if not State.AutoAttack then
+		return
+	end
+
+	local Now = os.clock()
+
+	if Now - LastAttack < ATTACK_DELAY then
+		return
+	end
+
+	LastAttack = Now
+
+	local Target =
+		GetNearestEnemy()
+
+	if Target then
+		CurrentTarget = Target
+		CombatAttack(Target)
+	end
+
+end)
+
+--==================================================
+-- FLOATING LOGO
+--==================================================
+
+local LogoButton = Instance.new("ImageButton")
+
+LogoButton.Size =
+	UDim2.fromOffset(48,48)
+
+LogoButton.Position =
+	UDim2.fromOffset(20,100)
+
+LogoButton.BackgroundColor3 =
+	Color3.fromRGB(12,18,36)
+
+LogoButton.BorderSizePixel = 0
+LogoButton.Image = LOGO
+LogoButton.Parent = Gui
+
+Instance.new("UICorner",LogoButton).CornerRadius =
+	UDim.new(1,0)
+
+--==================================================
+-- DRAG LOGO
+--==================================================
+
+local Dragging = false
+local DragStart
+local StartPosition
+
+LogoButton.InputBegan:Connect(function(Input)
+
+	if Input.UserInputType ==
+		Enum.UserInputType.MouseButton1
+		or Input.UserInputType ==
+		Enum.UserInputType.Touch then
+
+		Dragging = true
+		DragStart = Input.Position
+		StartPosition = LogoButton.Position
+	end
+end)
+
+LogoButton.InputEnded:Connect(function(Input)
+
+	if Input.UserInputType ==
+		Enum.UserInputType.MouseButton1
+		or Input.UserInputType ==
+		Enum.UserInputType.Touch then
+
+		Dragging = false
+	end
+end)
+
+UserInputService.InputChanged:Connect(function(Input)
+
+	if not Dragging then
+		return
+	end
+
+	if Input.UserInputType ==
+		Enum.UserInputType.MouseMovement
+		or Input.UserInputType ==
+		Enum.UserInputType.Touch then
+
+		local Delta =
+			Input.Position - DragStart
+
+		LogoButton.Position =
+			UDim2.new(
+				StartPosition.X.Scale,
+				StartPosition.X.Offset + Delta.X,
+
+				StartPosition.Y.Scale,
+				StartPosition.Y.Offset + Delta.Y
+			)
+	end
+end)
+
+--==================================================
+-- OPEN / CLOSE
+--==================================================
+
+LogoButton.Activated:Connect(function()
+
+	Main.Visible =
+		not Main.Visible
+
+end)
+
+--==================================================
+-- RESPAWN
+--==================================================
+
+LP.CharacterAdded:Connect(function()
+
+	CurrentTarget = nil
+	FlyPosition = nil
+	LastAttack = 0
+
+end)
+
+print("[D] COMBAT UI READY")
